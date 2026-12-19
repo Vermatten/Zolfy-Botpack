@@ -10,7 +10,7 @@ logo_file = "image.png"
 [details]
 description = "A very simple hard-coded player (shots, basic aerials, basic rotation) that moves by chain dashing and wall dashing. The brain is basic on purpose. The legs are not."
 fun_fact = "For some reason he tends to play better on Orange rather than Blue, although after many checks there isn't any bias. FYI mostly vibecoded."
-source_link = ""
+source_link = "https://github.com/Vermatten/Zolfy-Botpack"
 developer = "Vermatten"
 language = "Python + Rust"
 tags = ["1v1", "teamplay"]

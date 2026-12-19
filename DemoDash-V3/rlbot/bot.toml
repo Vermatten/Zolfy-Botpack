@@ -10,7 +10,7 @@ logo_file = "image.png"
 [details]
 description = "Chain-dashes into opponents at supersonic speed and does nothing else. Hard-coded, no machine learning. FYI mostly vibecoded."
 fun_fact = "Has never looked at the ball"
-source_link = ""
+source_link = "https://github.com/Vermatten/Zolfy-Botpack"
 developer = "Vermatten"
 language = "Python + Rust"
 tags = ["1v1", "teamplay", "memebot"]
