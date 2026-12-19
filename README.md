@@ -32,3 +32,5 @@ The planner library is built from source in Docker, except the DemoDash-V3 Windo
 ## Credit
 
 St.Zolfy's challenge timing comes from St. Peter, the goalkeeper of the Kamael family by Impossibum (RLBotPack). See `St.Zolfy/README.md`.
+
+Planner source and build instructions: [planners/BUILD.md](planners/BUILD.md).
