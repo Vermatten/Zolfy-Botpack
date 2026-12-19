@@ -1,0 +1,16 @@
+#:schema https://rlbot.org/schemas/agent.json
+[settings]
+agent_id = "Vermatten/Zolfy/Demo"
+name = "Zolfy Angry"
+loadout_file = "loadout.toml"
+run_command = "python bot.py"
+run_command_linux = ""
+logo_file = "image.png"
+
+[details]
+description = "Chain-dashes into opponents at supersonic speed and does nothing else. Hard-coded, no machine learning. FYI mostly vibecoded."
+fun_fact = "Has never looked at the ball"
+source_link = ""
+developer = "Vermatten"
+language = "Python + Rust"
+tags = ["1v1", "teamplay", "memebot"]

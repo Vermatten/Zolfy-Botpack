@@ -1,0 +1,16 @@
+#:schema https://rlbot.org/schemas/agent.json
+[settings]
+agent_id = "Vermatten/Zolfy/Goalie"
+name = "St.Zolfy"
+loadout_file = "loadout.toml"
+run_command = "python bot.py"
+run_command_linux = ""
+logo_file = "image.png"
+
+[details]
+description = "A hard-coded goalkeeper: chain dashes home, dashes forwards and backwards in front of its goal and saves what comes. FYI mostly vibecoded"
+fun_fact = "It never stands still. It also never leaves."
+source_link = ""
+developer = "Vermatten"
+language = "Python + Rust"
+tags = ["1v1", "teamplay", "goalie"]

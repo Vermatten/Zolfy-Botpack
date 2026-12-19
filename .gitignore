@@ -1,0 +1,11 @@
+bob_build/
+target/
+__pycache__/
+flight*.csv
+dash_pb.txt
+*.dll
+*.so
+dist/
+build/
+*.spec.bak
+bob_build_*/

@@ -1,0 +1,5 @@
+**/flight*.csv
+**/__pycache__
+**/dash_pb.txt
+**/bob_build
+**/target
