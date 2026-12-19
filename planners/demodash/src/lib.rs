@@ -117,8 +117,6 @@ const RAM_ZONE: f32 = 420.0;
 /// Largest dodge angle from straight ahead. Further round than this, the car often ends up sideways.
 const MAX_DODGE: f32 = 1.6;
 
-struct Roll { score: f32 }
-
 fn limited(v: Vec3A) -> Vec3A { let l = v.length(); if l > MAX_SPEED { v * (MAX_SPEED / l) } else { v } }
 fn limited_spin(v: Vec3A) -> Vec3A { let l = v.length(); if l > 5.5 { v * (5.5 / l) } else { v } }
 fn dist(a: [f32; 2], x: f32, y: f32) -> f32 { (a[0] - x).hypot(a[1] - y) }
@@ -130,43 +128,150 @@ impl Worker {
     fn restore(&mut self, s: CarState) { self.arena.seed_car_state(self.car, s); self.arena.refresh_car_sticky_gate(self.car); }
     fn state(&self) -> CarState { *self.arena.get_car_state(self.car) }
 
-    fn rollout(&mut self, from: CarState, plan: &Plan, g: &Goal, w: &Weights, since_dash: f32, mut air: i32) -> Roll {
-        self.restore(from);
-        let remaining = |hit: usize, x: f32, y: f32| dist(g.t[hit], x, y) + if hit == 0 { dist(g.t[1], g.t[0][0], g.t[0][1]) } else { 0.0 };
-        let first = g.frame.phys(&from.phys);
-        let start = remaining(0, first.pos.x, first.pos.y);
-        let (mut hit, mut pad_bonus, mut high, mut upright, mut drift) = (0usize, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
-        let (mut dashes, mut gap, mut was) = (0, since_dash, from.is_flipping);
-        let (mut flat, mut slip) = (0.0f32, 0.0f32);
-        let (mut slow, mut close) = (0.0f32, 0.0f32);
-        let mut q = from;
-        for (i, s) in plan.iter().enumerate() {
+    /// Plays `plan` from segment `first`, where `a` is how things stood there. `marks[i]` gets the state before segment i.
+    /// None: given up half-way, because it was already far behind `bar`, the best plan's score at that point.
+    fn rollout(&mut self, mut a: Run, first: usize, plan: &Plan, g: &Goal, w: &Weights, bar: f32, marks: &mut [Run; SEGS]) -> Option<(f32, f32)> {
+        self.restore(a.q);
+        let mut half = f32::MAX;
+        for i in first..SEGS {
+            if i == HALF {
+                half = a.score(g, w, i);
+                if half < bar { return None; }
+            }
+            marks[i] = a;
+            let s = &plan[i];
             for k in 0..BLOCK {
-                let mut c = seg_controls(s, k, may_dodge(&q, air), w.hop > 0.0 && may_hop(&q, air));
-                c.boost = wants_boost(&q, w);
+                let mut c = seg_controls(s, k, may_dodge(&a.q, a.air), w.hop > 0.0 && may_hop(&a.q, a.air));
+                c.boost = wants_boost(&a.q, w);
                 self.arena.set_car_controls(self.car, c);
                 self.arena.step_tick();
-                q = self.state();
-                air = next_air(&q, air);
+                a.q = self.state();
+                let q = &a.q;
+                a.air = next_air(q, a.air);
                 let p = g.frame.dir(q.phys.pos - g.frame.o);
-                high += (clearance(q.phys.pos) - 31.0).max(0.0);
-                upright += g.frame.m[2].dot(q.phys.rot_mat.z_axis).min(0.85);
-                if q.wheels_with_contact().iter().all(|w| w.is_some()) { flat += 1.0; }
+                a.high += (clearance(q.phys.pos) - 31.0).max(0.0);
+                a.upright += g.frame.m[2].dot(q.phys.rot_mat.z_axis).min(0.85);
+                if q.wheels_with_contact().iter().all(|w| w.is_some()) { a.flat += 1.0; }
                 // the nose must stay near the direction of travel: the drift sideways is slow, so it has to cost from the start
                 let speed = q.phys.vel.length();
-                if speed > 500.0 { slip += (1.0 - q.phys.vel.dot(q.phys.rot_mat.x_axis) / speed).max(0.0); }
+                if speed > 500.0 { a.slip += (1.0 - q.phys.vel.dot(q.phys.rot_mat.x_axis) / speed).max(0.0); }
                 // a demolition needs 2100 uu/s along the nose, so that is what counts just before a victim
-                if w.ram > 0.0 && hit == 0 && dist(g.t[0], p.x, p.y) < RAM_ZONE { slow += (2220.0 - q.phys.vel.dot(q.phys.rot_mat.x_axis)).clamp(0.0, 600.0); close += 1.0; }
-                gap += 1.0;
-                if q.is_flipping && !was { if gap >= w.min_gap { dashes += 1; } gap = 0.0; }
-                was = q.is_flipping;
-                if hit == 0 && dist(g.t[0], p.x, p.y) < w.radius && p.z < 140.0 {
-                    hit = 1;
-                    pad_bonus = w.pad * (1.0 - (i * BLOCK + k) as f32 / (2 * SEGS * BLOCK) as f32);
+                if w.ram > 0.0 && a.hit == 0 && dist(g.t[0], p.x, p.y) < RAM_ZONE { a.slow += (2220.0 - q.phys.vel.dot(q.phys.rot_mat.x_axis)).clamp(0.0, 600.0); a.close += 1.0; }
+                a.gap += 1.0;
+                if q.is_flipping && !a.was { if a.gap >= w.min_gap { a.dashes += 1; } a.gap = 0.0; }
+                a.was = q.is_flipping;
+                if a.hit == 0 && dist(g.t[0], p.x, p.y) < w.radius && p.z < 140.0 {
+                    a.hit = 1;
+                    a.pad_bonus = w.pad * (1.0 - (i * BLOCK + k) as f32 / (2 * SEGS * BLOCK) as f32);
                 }
             }
         }
-        let n = (SEGS * BLOCK) as f32;
+        Some((a.score(g, w, SEGS), half))
+    }
+
+    /// Hill climbing from `warm`. Stops at `evals` options, at `until`, or after `t.patience` options without progress.
+    fn search(&mut self, from: Run, warm: Plan, g: &Goal, w: &Weights, until: Option<Instant>, evals: usize, fresh: f32, t: &Tune, seeds: &[Plan]) -> (f32, Plan, usize) {
+        let mut best = warm;
+        let mut marks = [from; SEGS];
+        let (mut top, mut half) = self.rollout(from, 0, &best, g, w, f32::MIN, &mut marks).unwrap();
+        let mut trial = marks;
+        let (mut n, mut last) = (1, 1);
+        for p in seeds.iter().take(evals / 2) {
+            if until.is_some_and(|t| n % 8 == 0 && Instant::now() >= t) { break; }
+            if let Some((s, h)) = self.rollout(from, 0, p, g, w, half - t.margin, &mut trial) && s > top { (top, half, best, last) = (s, h, *p, n); marks = trial; }
+            n += 1;
+        }
+        while n < evals && n - last < t.patience && until.is_none_or(|t| n % 8 != 0 || Instant::now() < t) {
+            let mut p = best;
+            let r = &mut self.rng;
+            let u = r.f();
+            let mut first = 0;
+            if u < fresh {
+                for s in p.iter_mut() { *s = random_seg(r, 0.15); }
+            } else {
+                first = SEGS - 1;
+                for _ in 0..1 + r.k(3) {
+                    let i = r.k(SEGS);
+                    first = first.min(i);
+                    match r.k(5) {
+                        4 => p[i].hop = if p[i].hop.is_some() && r.f() < 0.5 { None } else { Some(r.k(BLOCK)) },
+                        0 | 1 => p[i] = random_seg(r, 0.3),
+                        2 => { let j = r.k(5); p[i].c[j] = if j == 0 { 1.0 } else { r.stick() }; }
+                        _ => p[i].dodge = match p[i].dodge { Some((a, k)) if r.f() < 0.7 => Some(((a + (r.f() - 0.5) * 0.6).clamp(-MAX_DODGE, MAX_DODGE), k)), _ => random_seg(r, 0.6).dodge },
+                    }
+                }
+                if r.f() < 0.15 { let i = r.k(SEGS - 1); p.swap(i, i + 1); first = first.min(i); }
+            }
+            // everything before the first change plays out as it did in the best plan
+            let bar = if first <= HALF { half - t.margin } else { f32::MIN };
+            if let Some((s, h)) = self.rollout(marks[first], first, &p, g, w, bar, &mut trial) && s > top {
+                top = s; best = p; last = n;
+                marks[first..].copy_from_slice(&trial[first..]);
+                if first <= HALF { half = h; }
+            }
+            n += 1;
+        }
+        (top, best, n)
+    }
+}
+
+/// Segment at which a plan that is far behind is dropped.
+const HALF: usize = 5;
+
+#[derive(Clone, Copy)]
+struct Tune { patience: usize, margin: f32, fresh: [f32; 3], seeds: usize }
+
+const FEATURES: usize = 13;
+const ENTRY: usize = FEATURES + SEGS * 9;
+type Look = [f32; FEATURES];
+
+/// What matters about a situation when choosing a plan, scaled so that a difference of 1 is a big one.
+fn features(q: &CarState, g: &Goal, air: i32) -> Look {
+    let c = g.frame.phys(&q.phys);
+    let (m, v, a) = (c.rot_mat, c.vel, c.ang_vel);
+    let (dx, dy) = (g.t[0][0] - c.pos.x, g.t[0][1] - c.pos.y);
+    let off = |x: f32, y: f32| (m.y_axis.x * x + m.y_axis.y * y).atan2(m.x_axis.x * x + m.x_axis.y * y);
+    [m.y_axis.z / 0.2, a.dot(m.x_axis) / 2.0, off(dx, dy) / 0.4, off(v.x, v.y) / 0.3, a.z / 1.5,      // these five change sign in the mirror
+     m.x_axis.z / 0.15, a.dot(m.y_axis) / 2.0, (c.pos.z - 25.0) / 12.0, v.z / 150.0, v.length() / 500.0,
+     if q.is_flipping { 1.0 - q.flip_time } else { 0.0 }, if q.has_flipped { 1.5 } else { 0.0 }, air.clamp(-3, 12) as f32 / 6.0]
+}
+
+/// Good plans found earlier with a large budget, each with the situation it was for.
+#[derive(Default)]
+struct Library { looks: Vec<Look>, plans: Vec<Plan> }
+impl Library {
+    fn nearest(&self, x: &Look, n: usize) -> Vec<Plan> {
+        if n == 0 || self.plans.is_empty() { return Vec::new(); }
+        let mut d: Vec<(f32, usize, bool)> = Vec::with_capacity(self.looks.len());
+        for (i, l) in self.looks.iter().enumerate() {
+            let (mut same, mut mirrored, mut rest) = (0.0, 0.0, 0.0);
+            for k in 0..5 { same += (x[k] - l[k]).powi(2); mirrored += (x[k] + l[k]).powi(2); }
+            for k in 5..FEATURES { rest += (x[k] - l[k]).powi(2); }
+            d.push(if same <= mirrored { (same + rest, i, false) } else { (mirrored + rest, i, true) });
+        }
+        let n = n.min(d.len());
+        d.select_nth_unstable_by(n - 1, |a, b| a.0.total_cmp(&b.0));
+        d.truncate(n);
+        d.sort_by(|a, b| a.0.total_cmp(&b.0));
+        d.iter().map(|&(_, i, flip)| if flip { self.plans[i].map(|s| Seg { c: [s.c[0], -s.c[1], s.c[2], -s.c[3], -s.c[4]], dodge: s.dodge.map(|(a, k)| (-a, k)), ..s }) } else { self.plans[i] }).collect()
+    }
+}
+
+/// How a plan has gone so far.
+#[derive(Clone, Copy)]
+struct Run { q: CarState, air: i32, start: f32, hit: usize, pad_bonus: f32, high: f32, upright: f32, dashes: i32, gap: f32, was: bool, flat: f32, slip: f32, slow: f32, close: f32 }
+
+fn remaining(g: &Goal, hit: usize, x: f32, y: f32) -> f32 { dist(g.t[hit], x, y) + if hit == 0 { dist(g.t[1], g.t[0][0], g.t[0][1]) } else { 0.0 } }
+
+impl Run {
+    fn new(q: CarState, air: i32, since_dash: f32, g: &Goal) -> Run {
+        let p = g.frame.phys(&q.phys).pos;
+        Run { q, air, start: remaining(g, 0, p.x, p.y), hit: 0, pad_bonus: 0.0, high: 0.0, upright: 0.0, dashes: 0, gap: since_dash, was: q.is_flipping, flat: 0.0, slip: 0.0, slow: 0.0, close: 0.0 }
+    }
+
+    /// Value of the plan if it ended here, after `segs` segments.
+    fn score(&self, g: &Goal, w: &Weights, segs: usize) -> f32 {
+        let (q, hit, n) = (&self.q, self.hit, (segs * BLOCK) as f32);
         let end = g.frame.phys(&q.phys);
         let (p, v, f) = (end.pos, limited(end.vel), end.rot_mat.x_axis);
         let toward = |t: [f32; 2], a: Vec3A| { let (x, y) = (t[0] - p.x, t[1] - p.y); (a.x * x + a.y * y) / x.hypot(y).max(1.0) };
@@ -179,49 +284,19 @@ impl Worker {
         let sp = v.x.hypot(v.y).max(300.0);
         let miss = if hit == 0 { ((v.x * (g.t[0][1] - p.y) - v.y * (g.t[0][0] - p.x)) / sp).abs().min(d) } else { 0.0 };
         let off_line = ((1.0 - d / 2600.0).clamp(0.0, 1.0) * (miss - 0.57 * w.radius).max(0.0)).min(600.0);
-        drift += (v.x * f.y - v.y * f.x).abs();
+        let drift = (v.x * f.y - v.y * f.x).abs();
         // four still wheels are a dead end (only a slow hop leads out), so the plan should end rocking
         let a = limited_spin(end.ang_vel);
         let (m, low) = (end.rot_mat, p.z < 34.0);
         let rock = if low { ((m.y_axis.z / 0.35).powi(2) + (a.dot(m.x_axis) / 4.0).powi(2) + 0.5 * (m.x_axis.z / 0.2).powi(2) + 0.5 * (a.dot(m.y_axis) / 2.5).powi(2)).sqrt().min(1.0) } else { 0.0 };
         let ready = q.is_on_ground() || !q.has_flipped;
-        let score = (start - remaining(hit, p.x, p.y)) / n * 120.0 + w.turn * vt + w.dash * dashes as f32
-            - w.height * high / n + if ready { w.ready } else { 0.0 } + w.nose * nose + w.up * upright / n + pad_bonus - w.drift * drift
-            + w.rock * rock - w.flat * flat / n - w.aim * off_line - w.slip * slip / n - w.ram * slow / close.max(6.0);
-        Roll { score }
-    }
-
-    fn search(&mut self, from: CarState, warm: Plan, g: &Goal, w: &Weights, since: f32, air: i32, until: Option<Instant>, evals: usize, fresh: f32) -> (f32, Plan, usize) {
-        let mut best = warm;
-        let mut top = self.rollout(from, &best, g, w, since, air).score;
-        let mut n = 1;
-        while n < evals && until.is_none_or(|t| n % 8 != 0 || Instant::now() < t) {
-            let mut p = best;
-            let r = &mut self.rng;
-            let u = r.f();
-            if u < fresh {
-                for s in p.iter_mut() { *s = random_seg(r, 0.15); }
-            } else {
-                for _ in 0..1 + r.k(3) {
-                    let i = r.k(SEGS);
-                    match r.k(5) {
-                        4 => p[i].hop = if p[i].hop.is_some() && r.f() < 0.5 { None } else { Some(r.k(BLOCK)) },
-                        0 | 1 => p[i] = random_seg(r, 0.3),
-                        2 => { let j = r.k(5); p[i].c[j] = if j == 0 { 1.0 } else { r.stick() }; }
-                        _ => p[i].dodge = match p[i].dodge { Some((a, k)) if r.f() < 0.7 => Some(((a + (r.f() - 0.5) * 0.6).clamp(-MAX_DODGE, MAX_DODGE), k)), _ => random_seg(r, 0.6).dodge },
-                    }
-                }
-                if r.f() < 0.15 { let i = r.k(SEGS - 1); p.swap(i, i + 1); }
-            }
-            let s = self.rollout(from, &p, g, w, since, air).score;
-            if s > top { top = s; best = p; }
-            n += 1;
-        }
-        (top, best, n)
+        (self.start - remaining(g, hit, p.x, p.y)) / n * 120.0 + w.turn * vt + w.dash * self.dashes as f32
+            - w.height * self.high / n + if ready { w.ready } else { 0.0 } + w.nose * nose + w.up * self.upright / n + self.pad_bonus - w.drift * drift
+            + w.rock * rock - w.flat * self.flat / n - w.aim * off_line - w.slip * self.slip / n - w.ram * self.slow / self.close.max(6.0)
     }
 }
 
-pub struct Planner { workers: Vec<Worker>, warm: Plan, since: f32, air: i32 }
+pub struct Planner { workers: Vec<Worker>, warm: Plan, since: f32, air: i32, tune: Tune, known: Library, last: (Look, Plan) }
 
 fn v3(a: [f32; 3]) -> Vec3A { Vec3A::new(a[0], a[1], a[2]) }
 fn a3(v: Vec3A) -> [f32; 3] { [v.x, v.y, v.z] }
@@ -297,12 +372,15 @@ pub unsafe extern "C" fn cd_new(meshes: *const c_char, threads: i32, seed: u64) 
     let workers = (0..threads.max(1)).map(|i| {
         let mut arena = Arena::new(GameMode::Soccar);
         let car = arena.add_car(Team::Blue, CarBodyConfig::OCTANE);
-        let mut b = *arena.get_ball_state(); b.phys.pos = Vec3A::new(0.0, 0.0, 1850.0); arena.set_ball_state(b); // out of the way
+        // only the car matters here: park the ball high up and asleep, and leave the pads out
+        let mut b = *arena.get_ball_state(); b.phys.pos = Vec3A::new(0.0, 0.0, 1850.0); arena.set_ball_state(b);
+        arena.sleep_ball();
+        let mut rules = *arena.mutator_config(); rules.boost_pads_enabled = false; arena.set_mutator_config(rules);
         Worker { arena, car, rng: Rng((seed + 1) * 7919 + 104_729 * (i as u64 + 1)) }
     }).collect::<Vec<_>>();
     let mut r = Rng(seed * 31 + 17);
     let warm = std::array::from_fn(|_| random_seg(&mut r, 0.1));
-    Box::into_raw(Box::new(Planner { workers, warm, since: 99.0, air: 0 }))
+    Box::into_raw(Box::new(Planner { workers, warm, since: 99.0, air: 0, tune: Tune { patience: usize::MAX, margin: f32::MAX, fresh: [0.4, 0.05, 0.05], seeds: 0 }, known: Library::default(), last: ([0.0; FEATURES], warm) }))
 }
 
 #[unsafe(no_mangle)]
@@ -321,15 +399,22 @@ pub unsafe extern "C" fn cd_plan(p: *mut Planner, now: *const State, queued: *co
     let from = p.play(now, unsafe { std::slice::from_raw_parts(queued, n_queued as usize) });
     if !predicted.is_null() { unsafe { *predicted = export(&from, p.air); } }
     let until = (micros > 0).then(|| t0 + Duration::from_micros(micros as u64));
-    let (since, mut air, mut warm, per) = (p.since, p.air, p.warm, evals as usize);
+    let (since, mut air, mut warm, per, tune) = (p.since, p.air, p.warm, evals as usize, p.tune);
+    let look = features(&from, &g, air);
     let (mut total, mut top) = (0, f32::MIN);
     // three rounds, sharing the best plan between threads after each
     for round in 0..3 {
         let stop = until.map(|u| if round == 2 { u } else { t0 + (u - t0) * (round + 1) / 3 });
-        let results: Vec<_> = std::thread::scope(|s| {
-            let hs: Vec<_> = p.workers.iter_mut().map(|k| { let g = &g; let w = &w; s.spawn(move || k.search(from, warm, g, w, since, air, stop, per / 3, if round == 0 { 0.4 } else { 0.05 })) }).collect();
-            hs.into_iter().map(|h| h.join().unwrap()).collect()
-        });
+        let seeds = if round == 0 { p.known.nearest(&look, tune.seeds) } else { Vec::new() };
+        let (run, fresh) = (Run::new(from, air, since, &g), tune.fresh[round as usize]);
+        let results: Vec<_> = if let [k] = &mut p.workers[..] {       // no threads for one
+            vec![k.search(run, warm, &g, &w, stop, per / 3, fresh, &tune, &seeds)]
+        } else {
+            std::thread::scope(|s| {
+                let hs: Vec<_> = p.workers.iter_mut().map(|k| { let (g, w, tune, seeds) = (&g, &w, &tune, &seeds[..]); s.spawn(move || k.search(run, warm, g, w, stop, per / 3, fresh, tune, seeds)) }).collect();
+                hs.into_iter().map(|h| h.join().unwrap()).collect()
+            })
+        };
         for (s, plan, n) in results { total += n; if s > top { top = s; warm = plan; } }
     }
     // the controls of the first block, with the boost decisions the simulation made
@@ -345,6 +430,7 @@ pub unsafe extern "C" fn cd_plan(p: *mut Planner, now: *const State, queued: *co
         k.arena.step_tick();
         air = next_air(&k.state(), air);
     }
+    p.last = (look, warm);
     p.warm = warm;
     p.warm.rotate_left(1);
     let r = &mut p.workers[0].rng;
@@ -393,4 +479,35 @@ pub unsafe extern "C" fn cd_world_step(p: *mut Planner, set: *const State, c: *c
         p.air = next_air(&k.state(), p.air);
     }
     unsafe { *out = export(&p.workers[0].state(), p.air); }
+}
+
+
+/// Search settings: stop after `patience` options without progress (per round), drop a plan `margin` behind half-way,
+/// the share of entirely new plans in each of the three rounds, and how many plans from the library to try first.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cd_tune(p: *mut Planner, patience: i32, margin: f32, fresh0: f32, fresh1: f32, fresh2: f32, seeds: i32) {
+    unsafe { &mut *p }.tune = Tune { patience: patience.max(1) as usize, margin, fresh: [fresh0, fresh1, fresh2], seeds: seeds.max(0) as usize };
+}
+
+/// `n` library entries of ENTRY floats: the situation, then per segment 5 sticks, slide, dodge angle, dodge tick (-1: none), hop tick (-1: none).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cd_library(p: *mut Planner, data: *const f32, n: i32) {
+    let all = unsafe { std::slice::from_raw_parts(data, n as usize * ENTRY) };
+    let known = &mut unsafe { &mut *p }.known;
+    for e in all.chunks_exact(ENTRY) {
+        known.looks.push(std::array::from_fn(|i| e[i]));
+        known.plans.push(std::array::from_fn(|i| { let s = &e[FEATURES + 9 * i..][..9];
+            Seg { c: [s[0], s[1], s[2], s[3], s[4]], slide: s[5] > 0.5, dodge: (s[7] >= 0.0).then_some((s[6], s[7] as usize)), hop: (s[8] >= 0.0).then_some(s[8] as usize) } }));
+    }
+}
+
+/// The last search as a library entry.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cd_last(p: *const Planner, out: *mut f32) {
+    let (p, out) = unsafe { (&*p, std::slice::from_raw_parts_mut(out, ENTRY)) };
+    out[..FEATURES].copy_from_slice(&p.last.0);
+    for (i, s) in p.last.1.iter().enumerate() {
+        let (a, k) = s.dodge.map_or((0.0, -1.0), |(a, k)| (a, k as f32));
+        out[FEATURES + 9 * i..][..9].copy_from_slice(&[s.c[0], s.c[1], s.c[2], s.c[3], s.c[4], s.slide as i32 as f32, a, k, s.hop.map_or(-1.0, |k| k as f32)]);
+    }
 }
