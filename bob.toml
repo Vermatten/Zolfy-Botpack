@@ -4,7 +4,7 @@ bot_configs = ["Zolfy/rlbot/bot.toml"]
 
 [config.builder_config]
 builder_type = "custom"
-dockerfile = "bot.Dockerfile"
+dockerfile = "prebuilt.Dockerfile"
 values = { bot_dir = "Zolfy", planner_dir = "planners/dashstriker" }
 
 [[config]]
@@ -13,7 +13,7 @@ bot_configs = ["St.Zolfy/rlbot/bot.toml"]
 
 [config.builder_config]
 builder_type = "custom"
-dockerfile = "bot.Dockerfile"
+dockerfile = "prebuilt.Dockerfile"
 values = { bot_dir = "St.Zolfy", planner_dir = "planners/dashstriker" }
 
 [[config]]
