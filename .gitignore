@@ -9,6 +9,3 @@ dist/
 build/
 *.spec.bak
 bob_build_*/
-!DemoDash-V3/rlbot/chaindash_planner.dll
-!Zolfy/rlbot/chaindash_planner.dll
-!St.Zolfy/rlbot/chaindash_planner.dll
